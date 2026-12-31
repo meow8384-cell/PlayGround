@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>City Roads</title>
+<style>
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#10151d;font-family:system-ui,-apple-system,sans-serif;color:#fff;touch-action:none}canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;left:20px;top:16px;width:310px;background:rgba(13,18,25,.88);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:13px 16px;box-shadow:0 10px 30px #0005;backdrop-filter:blur(8px)}
+#city{font-weight:900;font-size:20px;letter-spacing:.2px}.sub{color:#99a6b5;font-size:12px;margin-top:3px}.stats{display:flex;gap:22px;margin-top:10px}.stat b{display:block;font-size:17px}.stat span{color:#9aa6b3;font-size:10px;text-transform:uppercase}
+#progress{height:4px;border-radius:8px;background:#26303a;margin-top:11px;overflow:hidden}#bar{height:100%;width:0;background:#f7c84b;transition:.25s}
+#mini{position:absolute;right:18px;top:16px;width:170px;height:100px;border-radius:13px;background:rgba(13,18,25,.85);border:1px solid rgba(255,255,255,.12);overflow:hidden}#mini canvas{width:100%;height:100%}
+#controls{position:absolute;left:0;right:0;bottom:20px;display:flex;justify-content:space-between;padding:0 22px;pointer-events:none}.cluster{display:flex;gap:10px}.pad{pointer-events:auto;width:68px;height:68px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(20,27,36,.72);box-shadow:0 8px 25px #0004;color:#fff;font-size:25px;font-weight:bold;backdrop-filter:blur(6px);display:grid;place-items:center;user-select:none}.pad:active,.active{background:#f4c95d;color:#17202a}
+#start{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,#111923cc,#1a2534cc);z-index:5}.card{text-align:center;background:#111923;border:1px solid #ffffff18;border-radius:22px;padding:28px 32px;width:min(430px,calc(100% - 36px));box-shadow:0 24px 60px #0008}.card h1{margin:0;font-size:42px}.card p{color:#aab5c1;line-height:1.5}.card button{border:0;border-radius:12px;background:#f4c95d;color:#17202a;font-weight:900;padding:14px 24px;font-size:16px;cursor:pointer}
+#toast{position:absolute;left:50%;top:118px;transform:translate(-50%,-12px);background:#f4c95d;color:#1a2028;border-radius:20px;padding:9px 15px;font-weight:900;opacity:0;transition:.35s}.show{opacity:1!important;transform:translate(-50%,0)!important}
+@media(max-width:700px){#hud{left:10px;top:10px;width:245px;padding:9px 12px}#mini{display:none}.stats{gap:14px}.stat b{font-size:15px}#controls{bottom:12px;padding:0 12px}.pad{width:58px;height:58px}.card h1{font-size:34px}}
+</style></head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div id="city">РИО-ДЕ-ЖАНЕЙРО</div><div class="sub" id="route">Этап 1 из 4 · Тропический побережье</div><div class="stats"><div class="stat"><b id="speed">0</b><span>км/ч</span></div><div class="stat"><b id="distance">0.0</b><span>км</span></div><div class="stat"><b id="coins">0</b><span>монеты</span></div></div><div id="progress"><div id="bar"></div></div></div>
+<div id="mini"><canvas id="map"></canvas></div>
+<div id="toast">Новая локация!</div>
+<div id="controls"><div class="cluster"><div class="pad" data-key="ArrowLeft">←</div><div class="pad" data-key="ArrowRight">→</div></div><div class="cluster"><div class="pad" data-key="ArrowDown">▼</div><div class="pad" data-key="ArrowUp">▲</div></div></div>
+<div id="start"><div class="card"><h1>CITY ROADS</h1><p>Проезжай по городу, собирай монеты и добирайся до следующей локации.</p><button id="play">НАЧАТЬ ПОЕЗДКУ</button></div></div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),map=document.getElementById('map'),mctx=map.getContext('2d');
+let W,H,DPR,keys={},started=false,clock=0,last=0,roadX=0;
+const cities=[
+ {name:'РИО-ДЕ-ЖАНЕЙРО',sub:'Этап 1 из 4 · Тропический побережье',sky:'#70b6d2',ground:'#3c7a4f',road:'#555c64',building:'#d6d0bd',accent:'#f08a62'},
+ {name:'ТОКИО',sub:'Этап 2 из 4 · Ночная мега-городская сеть',sky:'#26344e',ground:'#182b32',road:'#2f3948',building:'#394e67',accent:'#ff5e94'},
+ {name:'АМСТЕРДАМ',sub:'Этап 3 из 4 · Каналы и старые кварталы',sky:'#80b4cb',ground:'#6ba45a',road:'#686d72',building:'#cf9d74',accent:'#cc4b45'},
+ {name:'Дубай',sub:'Этап 4 из 4 · Солнце над небоскрёбами',sky:'#e9aa68',ground:'#c49a5d',road:'#62666a',building:'#bfc5c3',accent:'#29aeb2'}
+];
+let city=0;const car={x:0,y:0,w:30,h:52,speed:0,angle:0,coins:0,distance:0};let objects=[],particles=[];
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);if(!car.x)car.x=W/2;car.y=H*.72;map.width=170*DPR;map.height=100*DPR;mctx.setTransform(DPR,0,0,DPR,0,0)}addEventListener('resize',resize);resize();
+function rand(a,b){return a+Math.random()*(b-a)}
+function spawn(){const lane=[W/2-95,W/2,W/2+95][Math.floor(Math.random()*3)];const r=Math.random();objects.push({type:r<.16?'coin':r<.38?'car':'tree',x:lane+rand(-15,15),y:-80,speed:rand(.65,1.15),color:['#e85d52','#557dc5','#f0c24b','#ece5d3'][Math.floor(Math.random()*4)]})}
+function resetObjects(){objects=[];for(let i=0;i<8;i++)objects.push({type:i%3?'tree':'coin',x:[W/2-95,W/2,W/2+95][Math.floor(Math.random()*3)]+rand(-12,12),y:-80-i*rand(100,170),speed:1,color:'#3c8a50'})}
+resetObjects();
+function nextCity(){city=(city+1)%cities.length;roadX=0;objects=[];document.getElementById('city').textContent=cities[city].name;document.getElementById('route').textContent=cities[city].sub;const toast=document.getElementById('toast');toast.textContent=cities[city].name+'!';toast.classList.add('show');setTimeout(()=>toast.classList.remove('show'),1800)}
+function update(dt){if(!started)return;clock+=dt;
+ const c=cities[city];
+ const accel=(keys.ArrowUp||keys.w?1:0)-(keys.ArrowDown||keys.s?.7:0);car.speed+=(accel*180-(car.speed?car.speed*.08:0))*dt;car.speed=Math.max(0,Math.min(210,car.speed));
+ let steer=(keys.ArrowLeft||keys.a?-1:0)+(keys.ArrowRight||keys.d?1:0);car.angle+=(steer*1.7-car.angle*3)*dt;car.x+=steer*210*dt*(.4+car.speed/210);car.x=Math.max(W/2-150,Math.min(W/2+150,car.x));
+ roadX+=(car.speed*.0017)*dt*60;car.distance+=car.speed*dt/3600;
+ if(Math.random()<dt*.9)spawn();
+ for(let i=objects.length-1;i>=0;i--){let o=objects[i];o.y+=(180+car.speed*.9)*o.speed*dt;if(o.type==='car')o.y+=(120*o.speed)*dt;if(o.y>H+90)objects.splice(i,1);
+  if(Math.abs(o.x-car.x)<24&&Math.abs(o.y-car.y)<34){if(o.type==='coin'){car.coins++;particles.push({x:o.x,y:o.y,life:1});objects.splice(i,1)}else if(o.type==='car'){car.speed*=.45;particles.push({x:car.x,y:car.y,life:1})}}
+ }
+ particles.forEach(p=>p.life-=dt*2);particles=particles.filter(p=>p.life>0);
+ let stage=Math.floor(car.distance/1.2)%1;let progress=(car.distance%(1.2))/1.2*100;if(car.distance>0&&Math.floor(car.distance/1.2)>0&&car.distance-(car.speed*dt/3600)<Math.floor(car.distance/1.2)*1.2){nextCity()}
+ document.getElementById('speed').textContent=Math.round(car.speed);document.getElementById('distance').textContent=car.distance.toFixed(1);document.getElementById('coins').textContent=car.coins;document.getElementById('bar').style.width=progress+'%';
+}
+function roadPath(){ctx.beginPath();ctx.moveTo(W/2-170,-20);ctx.lineTo(W/2+170,-20);ctx.lineTo(W/2+145,H+20);ctx.lineTo(W/2-145,H+20);ctx.closePath();ctx.fillStyle=cities[city].road;ctx.fill();}
+function draw(){const c=cities[city];ctx.fillStyle=c.sky;ctx.fillRect(0,0,W,H);ctx.fillStyle=c.ground;ctx.fillRect(0,0,W/2-170,H);ctx.fillRect(W/2+170,0,W/2,H);
+ // city blocks
+ for(let side of [-1,1]){for(let i=-1;i<12;i++){let y=((i*95+roadX*5)%1140)-180;if(y<H+120){let x=side<0?randWorld(side,i)-0:W/2+170+(side>0?12:0);let bw=side<0?W/2-175:W/2-175;if(side<0){let bx=randWorld(side,i);drawBuilding(bx,y,bw*.55,c)}else{let bx=W/2+170+8+((i*37)%Math.max(30,W/2-190));drawBuilding(bx,y,Math.min(95,bw*.6),c)}}}}
+ roadPath();ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=4;ctx.setLineDash([26,28]);ctx.lineDashOffset=-roadX;for(let x of [W/2-48,W/2+48]){ctx.beginPath();ctx.moveTo(x,-20);ctx.lineTo(x,H+20);ctx.stroke()}ctx.setLineDash([]);
+ // curbs
+ ctx.fillStyle='#e7ece6';ctx.fillRect(W/2-174,0,5,H);ctx.fillRect(W/2+169,0,5,H);
+ objects.forEach(o=>{if(o.type==='coin')drawCoin(o.x,o.y);else if(o.type==='car')drawTraffic(o.x,o.y,o.color);else drawTree(o.x,o.y)});
+ drawCar(car.x,car.y,car.angle);particles.forEach(p=>{ctx.globalAlpha=p.life;ctx.fillStyle='#f8d45c';ctx.beginPath();ctx.arc(p.x,p.y,18*(1-p.life),0,7);ctx.fill();ctx.globalAlpha=1});
+ drawMini();requestAnimationFrame(loop)}
+function randWorld(side,i){let h=Math.abs((i*47+side*29)%100);return side<0?h%Math.max(35,W/2-220):W/2+170+h%30}
+function drawBuilding(x,y,w,c){let h=62+(Math.abs(x*7+y)%55);ctx.fillStyle=c.building;ctx.fillRect(x,y,w,h);ctx.fillStyle=c.accent;ctx.globalAlpha=.35;for(let yy=y+14;yy<y+h-8;yy+=18)for(let xx=x+10;xx<x+w-8;xx+=18){ctx.fillRect(xx,yy,7,8)}ctx.globalAlpha=1}
+function drawTree(x,y){ctx.fillStyle='#1d3f31';ctx.beginPath();ctx.arc(x,y,13,0,7);ctx.fill();ctx.fillStyle='#5d9b53';ctx.beginPath();ctx.arc(x-5,y-4,9,0,7);ctx.fill()}
+function drawCoin(x,y){ctx.fillStyle='#ffd45b';ctx.beginPath();ctx.arc(x,y,10,0,7);ctx.fill();ctx.strokeStyle='#fff1a6';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,6,0,7);ctx.stroke();ctx.fillStyle='#bd8822';ctx.fillRect(x-2,y-5,4,10)}
+function drawTraffic(x,y,col){ctx.save();ctx.translate(x,y);ctx.fillStyle='#20252d';ctx.fillRect(-17,-21,34,42);ctx.fillStyle=col||'#e85d52';ctx.beginPath();ctx.roundRect(-15,-24,30,48,7);ctx.fill();ctx.fillStyle='#91aeb8';ctx.fillRect(-10,-15,20,10);ctx.fillStyle='#ef5b55';ctx.fillRect(-11,19,7,3);ctx.fillRect(4,19,7,3);ctx.restore()}
+function drawCar(x,y,a){ctx.save();ctx.translate(x,y);ctx.rotate(a);ctx.fillStyle='#111';ctx.fillRect(-18,-23,36,46);ctx.fillStyle='#f4c95d';ctx.beginPath();ctx.roundRect(-16,-27,32,54,8);ctx.fill();ctx.fillStyle='#17202a';ctx.fillRect(-11,-15,22,14);ctx.fillStyle='#e9f4f4';ctx.fillRect(-12,-25,7,4);ctx.fillRect(5,-25,7,4);ctx.fillStyle='#d65a50';ctx.fillRect(-12,22,7,3);ctx.fillRect(5,22,7,3);ctx.restore()}
+function drawMini(){mctx.clearRect(0,0,170,100);mctx.fillStyle=cities[city].ground;mctx.fillRect(0,0,170,100);mctx.fillStyle=cities[city].road;mctx.fillRect(55,0,60,100);mctx.strokeStyle='#fff';mctx.setLineDash([5,5]);mctx.beginPath();mctx.moveTo(85,0);mctx.lineTo(85,100);mctx.stroke();mctx.setLineDash([]);mctx.fillStyle='#f4c95d';mctx.beginPath();mctx.arc(85+(car.x-W/2)/8,82,5,0,7);mctx.fill();}
+function loop(t){let dt=Math.min(.033,(t-last)/1000||0);last=t;update(dt);draw()}
+addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventEvent;});addEventListener('keyup',e=>keys[e.key]=false);
+document.querySelectorAll('.pad').forEach(p=>{const k=p.dataset.key;const on=e=>{e.preventDefault();keys[k]=true;p.classList.add('active')};const off=e=>{e.preventDefault();keys[k]=false;p.classList.remove('active')};p.addEventListener('pointerdown',on);p.addEventListener('pointerup',off);p.addEventListener('pointercancel',off);p.addEventListener('pointerleave',off)});
+document.getElementById('play').onclick=()=>{started=true;document.getElementById('start').style.display='none';last=performance.now();clock=0};
+requestAnimationFrame(loop);
+</script></body></html>
